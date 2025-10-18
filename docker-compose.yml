@@ -1,0 +1,234 @@
+services:
+  qbittorrent:
+    build:
+      context: .
+      dockerfile: Dockerfile.qbittorrent
+    network_mode: service:gluetun
+    container_name: qbittorrent
+    depends_on:
+      - gluetun
+    environment:
+      - WEBUI_PORT=8080
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./qbittorrent/config:/config # config directory
+      - ${DRIVE_1}/media_downloads:/downloads #directory for downloading files
+    restart: unless-stopped
+  gluetun:
+    image: qmcgaw/gluetun
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports: # ports for containers using the vpn connection
+      - 8888:8888/tcp
+      - 8388:8388/tcp
+      - 8388:8388/udp
+      - 8000:8000/tcp
+      - 8080:8080 # qbittorrent
+      - 8096:8096/tcp # jellyfin
+      - 7359:7359/udp # jellyfin
+      - 5055:5055 # jellyseerr
+      - 6767:6767 # bazarr
+      - 8191:8191 # flaresolverr
+      - 9696:9696 # prowlarr
+      - 7878:7878 # radarr
+      - 8989:8989 # sonarr
+      - 4533:4533 # navidrome
+    volumes:
+      - ./gluetun:/gluetun
+    environment: # gluetun vpn configuration
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER}
+      - VPN_TYPE=${VPN_TYPE}
+      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      - VPN_ENDPOINT_IP=${VPN_ENDPOINT_IP}
+      - VPN_ENDPOINT_PORT=${VPN_ENDPOINT_PORT}
+      - VPN_DNS_ADDRESS=${VPN_DNS_ADDRESS}
+      - VPN_PORT_FORWARDING=${VPN_PORT_FORWARDING}
+      - VPN_PORT_FORWARDING_PROVIDER=${VPN_PORT_FORWARDING_PROVIDER}
+      - TZ=${TZ}
+      - UPDATER_PERIOD=24h
+      - PUID=${PUID}
+      - PGID=${PGID}
+    restart: always
+  jellyseerr:
+    image: fallenbagel/jellyseerr:latest
+    container_name: jellyseerr
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    volumes:
+      - ./jellyseerr:/app/config # config directory
+    restart: unless-stopped
+  tdarr: # optional media transcoder
+    container_name: tdarr
+    image: ghcr.io/haveagitgat/tdarr:latest
+    restart: unless-stopped
+    network_mode: bridge
+    ports:
+      - 8265:8265 # webUI port
+      - 8266:8266 # server port
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK_SET=002
+      - serverIP=0.0.0.0
+      - serverPort=8266
+      - webUIPort=8265
+      - internalNode=true
+      - inContainer=true
+      - ffmpegVersion=7
+      - nodeName=MyInternalNode
+      - auth=false
+      - openBrowser=true
+      - maxLogSizeMB=10
+      - cronPluginUpdate=
+    volumes:
+      - ./tdarr/server:/app/server # server data
+      - ./tdarr/configs:/app/configs # configs and plugins
+      - ./tdarr/logs:/app/logs  # logs
+      - ./tdarr/transcode_cache:/temp # transcode temp storage
+      - ${DRIVE_1}/media:/mnt/ext_1/media # media library
+      - ${DRIVE_2}/media:/mnt/ext_2/media # media library
+    devices: # access to gpu for hardware acceleration (nvidia)
+      - /dev/dri:/dev/dri
+    deploy:
+      resources:
+          reservations:
+              devices:
+                  - driver: nvidia
+                    count: all
+                    capabilities:
+                        - gpu
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./bazarr:/config # config directory
+      - ${DRIVE_1}/media/radarr:/radarr # media directories
+      - ${DRIVE_1}/media/sonarr:/sonarr # media directories
+      - ${DRIVE_2}/media/radarr:/radarr2 # media directories
+      - ${DRIVE_2}/media/sonarr:/sonarr2 # media directories
+    restart: unless-stopped
+  flaresolverr:
+      image: ghcr.io/flaresolverr/flaresolverr:latest
+      container_name: flaresolverr
+      network_mode: service:gluetun
+      depends_on:
+      - gluetun
+      environment:
+        - LOG_LEVEL=${LOG_LEVEL:-info}
+        - LOG_HTML=${LOG_HTML:-false}
+        - CAPTCHA_SOLVER=${CAPTCHA_SOLVER:-none}
+        - TZ=${TZ}
+        - PUID=${PUID}
+        - PGID=${PGID}
+      restart: unless-stopped
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./prowlarr:/config # config directory
+    restart: unless-stopped
+  jellyfin:
+    image: jellyfin/jellyfin
+    container_name: jellyfin
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+    volumes:
+      - ./jellyfin/config:/config # config directory
+      - ./jellyfin/cache:/cache # cache directory
+      - type: bind # media directories
+        source: ${DRIVE_1}/media
+        target: /media
+      - type: bind # media directories
+        source: ${DRIVE_2}/media
+        target: /media2
+    devices: # access to gpu for hardware acceleration (nvidia)
+      - /dev/nvidia-caps:/dev/nvidia-caps
+      - /dev/nvidia0:/dev/nvidia0
+      - /dev/nvidiactl:/dev/nvidiactl
+      - /dev/nvidia-modeset:/dev/nvidia-modeset
+      - /dev/nvidia-uvm:/dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools:/dev/nvidia-uvm-tools
+    runtime: nvidia
+    deploy:
+      resources:
+          reservations:
+              devices:
+                  - driver: nvidia
+                    count: all
+                    capabilities: [gpu]
+    restart: 'unless-stopped'
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    volumes:
+      - ./radarr:/config # config directory
+      - ${DRIVE_1}/media/radarr:/radarr # media directories
+      - ${DRIVE_2}/media/radarr:/radarr2 # media directories
+      - ${DRIVE_1}/media_downloads:/downloads # media downloads directory
+    restart: unless-stopped
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    network_mode: service:gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./sonarr:/config # config directory
+      - ${DRIVE_1}/media/sonarr:/sonarr  # media directories
+      - ${DRIVE_2}/media/sonarr:/sonarr2 # media directories
+      - ${DRIVE_1}/media_downloads:/downloads # media downloads directory
+    restart: unless-stopped
+  navidrome: # optional music server
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+    volumes:
+      - ./navidrome:/data # config directory
+      - ${DRIVE_1}/media/music:/music:ro # media directories

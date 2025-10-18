@@ -1,0 +1,35 @@
+FROM lscr.io/linuxserver/qbittorrent:latest
+
+# Install dependencies and build natpmpc
+RUN apk update && \
+    apk add --no-cache curl bash make gcc musl-dev && \
+    apk add --no-cache libnatpmp-dev && \
+    # Download and build natpmpc
+    cd /tmp && \
+    curl -L -o libnatpmp.tar.gz http://miniupnp.free.fr/files/libnatpmp-20230423.tar.gz && \
+    tar -xzf libnatpmp.tar.gz && \
+    cd libnatpmp-20230423 && \
+    make && \
+    cp natpmpc-static /usr/local/bin/natpmpc && \
+    chmod +x /usr/local/bin/natpmpc && \
+    # Cleanup
+    cd / && rm -rf /tmp/libnatpmp* && \
+    apk del make gcc musl-dev && \
+    rm -rf /var/cache/apk/*
+
+# Create directory for scripts
+RUN mkdir -p /scripts
+
+# Copy the port updater script and environment file
+COPY scripts/qbittorrent-port-updater.sh /scripts/qbittorrent-port-updater.sh
+COPY .env /scripts/.env
+
+# Make the script executable
+RUN chmod +x /scripts/qbittorrent-port-updater.sh
+
+# Create a startup script that runs both qBittorrent and our port updater
+RUN mkdir -p /etc/services.d/port-updater && \
+    echo '#!/usr/bin/with-contenv bash' > /etc/services.d/port-updater/run && \
+    echo 'sleep 30' >> /etc/services.d/port-updater/run && \
+    echo 'exec /scripts/qbittorrent-port-updater.sh' >> /etc/services.d/port-updater/run && \
+    chmod +x /etc/services.d/port-updater/run
